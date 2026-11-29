@@ -11,25 +11,30 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Extensions.Http" Version="10.0.14" />
-		<PackageReference Include="Microsoft.AspNetCore.Components" Version="10.0.14" />
-		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Authentication" Version="10.0.14" />
+		<PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
+		<PackageReference Include="Microsoft.AspNetCore.Components" Version="10.0.15" />
+		<PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Authentication" Version="10.0.15" />
 		<PackageReference Include="Microsoft.TypeScript.MSBuild" Version="7.0.1">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
-		<PackageReference Include="Cirreum.Startup" Version="1.0.126" />
+		<PackageReference Include="Cirreum.Startup" Version="1.0.127" />
 		<PackageReference Include="Cirreum.Storage.Browser" Version="1.0.109" />
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(UseLocalComponents)' != 'true'">
-		<PackageReference Include="Cirreum.Domain" Version="5.1.1" />
+		<PackageReference Include="Cirreum.Domain" Version="5.2.0" />
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(UseLocalComponents)' == 'true'">
 		<ProjectReference Include="..\..\..\..\Core\Cirreum.Domain\src\Cirreum.Domain\Cirreum.Domain.csproj" />
 	</ItemGroup>
 	
+	<!-- InternalsVisibleTo: Local Development Only -->
+	<ItemGroup Label="InternalsVisibleTo" Condition="'$(IsLocalBuild)' == 'true'">
+		<InternalsVisibleTo Include="Cirreum.Services.Wasm.Tests" />
+	</ItemGroup>
+
 	<!-- No JS/TS Maps or Comments -->
 	<PropertyGroup>
 		<TypeScriptTarget>ES2025</TypeScriptTarget>

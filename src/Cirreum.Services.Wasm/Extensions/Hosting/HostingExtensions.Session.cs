@@ -1,10 +1,12 @@
-﻿namespace Cirreum;
+namespace Cirreum;
 
 using Cirreum.Authorization;
+using Cirreum.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Logging;
 
 public static partial class HostingExtensions {
 
@@ -17,7 +19,7 @@ public static partial class HostingExtensions {
 	/// This method registers the necessary services for monitoring session activity, including HTTP
 	/// monitoring and session-specific configuration. By default, session monitoring is enabled, but the
 	/// behavior can be customized using the <paramref name="configure"/> delegate. HTTP monitoring is only
-	/// registered when <see cref="SessionOptions.TrackApiCalls"/> is enabled to avoid unnecessary overhead.
+	/// registered when <see cref="IdleLimitOptions.TrackApiCalls"/> is enabled to avoid unnecessary overhead.
 	/// </remarks>
 	/// <returns>The <see cref="IServiceCollection"/> for method chaining.</returns>
 	public static IServiceCollection AddSessionMonitoring(
@@ -39,11 +41,32 @@ public static partial class HostingExtensions {
 		// Register the configured options as a Singleton
 		services.Replace(ServiceDescriptor.Singleton(options));
 
-		// Register Session Management scoped
-		services.AddScoped<ISessionManager, SessionManager>();
+		// Where the session record is kept between page loads: nowhere, the tab's session
+		// storage, or local storage shared by every tab of the application.
+		services.Replace(ServiceDescriptor.Scoped<ISessionRecordStore>(sp => {
+			if (!options.ResumeAfterReload) {
+				return new InMemorySessionRecordStore();
+			}
+			var isShared = options.Scope == SessionScope.Browser;
+			IAsyncStorageService storage = isShared
+				? sp.GetRequiredService<ILocalStorageService>()
+				: sp.GetRequiredService<ISessionStorageService>();
+			return new BrowserSessionRecordStore(
+				storage,
+				isShared,
+				sp.GetRequiredService<ILogger<BrowserSessionRecordStore>>());
+		}));
 
-		// Register HTTP monitoring if enabled
-		if (options.TrackApiCalls) {
+		// What the user does in the page, as the session manager hears of it
+		services.TryAddScoped<ISessionActivitySource, BrowserSessionActivitySource>();
+
+		// Register Session Management scoped. Registered once however often this is called:
+		// a second registration would be a second manager, with its own timer and its own writes.
+		services.TryAddScoped<ISessionManager, SessionManager>();
+
+		// Register HTTP monitoring if enabled, and once for the same reason
+		if (options.Idle is { TrackApiCalls: true, RequireExplicitKeepAlive: false }
+			&& !services.Any(d => d.ServiceType == typeof(SessionHttpHandler))) {
 			services.AddScoped<SessionHttpHandler>();
 			services.ConfigureAll<HttpClientFactoryOptions>(options => {
 				options.HttpMessageHandlerBuilderActions.Add(builder => {
@@ -59,81 +82,94 @@ public static partial class HostingExtensions {
 	}
 
 	/// <summary>
-	/// Adds session monitoring services with strongly-typed configuration.
+	/// Adds session monitoring services configured from a configuration section.
 	/// </summary>
 	/// <param name="services">The service collection.</param>
-	/// <param name="configurationSection">The configuration section to bind to SessionOptions.</param>
+	/// <param name="configurationSection">The configuration section to bind to <see cref="SessionOptions"/>.</param>
 	/// <returns>The <see cref="IServiceCollection"/> for method chaining.</returns>
+	/// <exception cref="ArgumentException">
+	/// The section holds a setting from an earlier version that is no longer read.
+	/// </exception>
 	public static IServiceCollection AddSessionMonitoring(
 		this IServiceCollection services,
 		IConfigurationSection configurationSection) {
+
+		ThrowIfSupersededSettings(configurationSection);
 
 		return services.AddSessionMonitoring(options => {
 			configurationSection.Bind(options);
 		});
 	}
 
+	// Settings that moved under Idle or changed type. Binding ignores a key it does not
+	// recognise, which would leave a configured timeout silently replaced by the default.
+	private static readonly (string Key, string Replacement)[] SupersededSettings = [
+		("TimeoutMinutes", "Idle:Timeout"),
+		("TrackUserActivity", "Idle:TrackUserActivity"),
+		("TrackApiCalls", "Idle:TrackApiCalls"),
+		("RequireExplicitKeepAlive", "Idle:RequireExplicitKeepAlive")
+	];
+
+	private static void ThrowIfSupersededSettings(IConfigurationSection section) {
+		foreach (var (key, replacement) in SupersededSettings) {
+			if (section.GetSection(key).Exists()) {
+				throw new ArgumentException(
+					$"Session setting '{section.Path}:{key}' is no longer read. Use '{section.Path}:{replacement}'.",
+					nameof(section));
+			}
+		}
+	}
+
 	private static void ValidateOptions(SessionOptions options) {
-		if (options.TimeoutMinutes <= 0) {
-			throw new ArgumentException("TimeoutMinutes must be greater than 0", nameof(options));
+
+		if (options.Idle is null && options.Absolute is null) {
+			throw new ArgumentException(
+				"Session monitoring needs a limit: set Idle, Absolute, or both",
+				nameof(options));
 		}
 
-		if (options.Stages != null) {
-			ValidateStages(options.Stages);
+		if (options.Idle is { } idle) {
+			ValidateLimit("Idle", idle.Timeout, idle.Warning, nameof(options));
+		}
+
+		if (options.Absolute is { } absolute) {
+			ValidateLimit("Absolute", absolute.Timeout, absolute.Warning, nameof(options));
+		}
+
+		if (options.Scope == SessionScope.Browser && !options.ResumeAfterReload) {
+			throw new ArgumentException(
+				"A session shared across the browser is stored in the browser, so Scope = Browser requires ResumeAfterReload",
+				nameof(options));
 		}
 
 		if (string.IsNullOrWhiteSpace(options.LogoutUrl)) {
 			throw new ArgumentException("LogoutUrl cannot be null or empty", nameof(options));
 		}
 
-		if (string.IsNullOrWhiteSpace(options.SessionTimeoutMessage)) {
-			throw new ArgumentException("SessionTimeoutMessage cannot be null or empty", nameof(options));
-		}
 	}
 
-	private static void ValidateStages(List<SessionStage> stages) {
-		if (stages.Count == 0) {
-			throw new ArgumentException("At least one session stage must be defined");
+	private static void ValidateLimit(string name, TimeSpan timeout, TimeSpan warning, string paramName) {
+
+		if (timeout <= TimeSpan.Zero) {
+			throw new ArgumentException($"{name}.Timeout must be greater than zero", paramName);
 		}
 
-		// Validate stage sequencing and percentages
-		for (var i = 0; i < stages.Count; i++) {
-			var stage = stages[i];
-
-			if (string.IsNullOrWhiteSpace(stage.Name)) {
-				throw new ArgumentException($"Stage at index {i} must have a name");
-			}
-
-			if (stage.StartPercentage < 0 || stage.StartPercentage > 1) {
-				throw new ArgumentException($"Stage '{stage.Name}' StartPercentage must be between 0 and 1");
-			}
-
-			if (stage.EndPercentage < 0 || stage.EndPercentage > 1) {
-				throw new ArgumentException($"Stage '{stage.Name}' EndPercentage must be between 0 and 1");
-			}
-
-			if (stage.StartPercentage >= stage.EndPercentage) {
-				throw new ArgumentException($"Stage '{stage.Name}' StartPercentage must be less than EndPercentage");
-			}
-
-			if (stage.ActivityDebounce < TimeSpan.Zero) {
-				throw new ArgumentException($"Stage '{stage.Name}' ActivityDebounce cannot be negative");
-			}
-
-			// Check sequencing with previous stage
-			if (i > 0 && Math.Abs(stages[i - 1].EndPercentage - stage.StartPercentage) > 0.001) {
-				throw new ArgumentException($"Stage '{stage.Name}' must start where previous stage '{stages[i - 1].Name}' ends");
-			}
+		if (timeout > SessionOptions.MaximumTimeout) {
+			throw new ArgumentException(
+				$"{name}.Timeout must be no more than {SessionOptions.MaximumTimeout.TotalDays:0} days. To run without the {name.ToLowerInvariant()} limit, set {name} to null",
+				paramName);
 		}
 
-		// First stage should start at 0, last should end at 1
-		if (Math.Abs(stages.First().StartPercentage) > 0.001) {
-			throw new ArgumentException("First stage must start at 0%");
+		if (warning < SessionOptions.MinimumWarning) {
+			throw new ArgumentException(
+				$"{name}.Warning must be at least {SessionOptions.MinimumWarning.TotalSeconds:0} seconds",
+				paramName);
 		}
 
-		if (Math.Abs(stages.Last().EndPercentage - 1.0) > 0.001) {
-			throw new ArgumentException("Last stage must end at 100%");
+		if (warning >= timeout) {
+			throw new ArgumentException($"{name}.Warning must be shorter than {name}.Timeout", paramName);
 		}
+
 	}
 
 }

@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <File Path="../src/Directory.Build.props" />
+    <Project Path="../src/Cirreum.Services.Wasm/Cirreum.Services.Wasm.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <File Path="Directory.Build.props" />
+    <Project Path="Cirreum.Services.Wasm.Tests/Cirreum.Services.Wasm.Tests.csproj" />
+  </Folder>
+</Solution>

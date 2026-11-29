@@ -114,19 +114,65 @@ Operations: `AddNotification`, `MarkAsRead` / `MarkAllAsRead`, `Dismiss` / `Dism
 
 ### 🔒 Session Management
 
-Sophisticated lifecycle management with configurable timeout stages and activity monitoring:
+Session limits for the signed-in user: an idle limit measured from the last activity, an
+absolute limit measured from sign-in, or both. Each has its own warning period.
 
-- **SafeZone** (0–90% of timeout) — minimal monitoring, low overhead
-- **WatchZone** (90–100%) — active monitoring with debounced session extension
+It is a client-side control. It decides what the application shows and when it signs the user
+out; it does not revoke tokens, and the server remains what authorizes every call. Pair it with
+matching limits at the identity provider.
 
 ```csharp
-var sessionManager = serviceProvider.GetRequiredService<ISessionManager>();
-sessionManager.SessionStageChanged += stage => {
-    if (stage == SessionStage.WatchZone) {
-        ShowSessionExpiryWarning();
+builder.Services.AddSessionMonitoring(options => {
+    // Signed out after 15 idle minutes, warned 3 minutes ahead. On by default at 30 and 3.
+    options.Idle = new() { Timeout = TimeSpan.FromMinutes(15), Warning = TimeSpan.FromMinutes(3) };
+    // Optional: signed out 8 hours after sign-in whatever the activity, warned 10 minutes ahead.
+    options.Absolute = new() { Timeout = TimeSpan.FromHours(8), Warning = TimeSpan.FromMinutes(10) };
+});
+```
+
+```csharp
+sessionManager.StatusChanged += status => {
+    switch (status) {
+        case SessionStatus.Warning when sessionManager.Limit == SessionLimit.Idle:
+            ShowStaySignedIn(sessionManager.TimeRemaining);   // ExtendSession() answers this
+            break;
+        case SessionStatus.Warning:
+            ShowSessionEnding(sessionManager.TimeRemaining);  // nothing does; time to save work
+            break;
+        case SessionStatus.Active:
+            HideWarning();
+            break;
     }
 };
+
+sessionManager.SessionExpired += limit => SignOut(limit);
 ```
+
+| Option | Default | Effect |
+|---|---|---|
+| `Idle` | 30 min, 3 min warning | The idle limit. `null` for a session that activity does not affect. |
+| `Idle.TrackUserActivity` | `true` | Keyboard, pointer, and scroll input, and `RecordActivity()`, extend the session. |
+| `Idle.TrackApiCalls` | `true` | HTTP calls extend the session. |
+| `Idle.RequireExplicitKeepAlive` | `false` | Only `ExtendSession()` extends the session. |
+| `Absolute` | `null` | The absolute limit. Its `Warning` defaults to 5 minutes. |
+| `ResumeAfterReload` | `true` | A reload, or a tab the browser discarded and restored, resumes the session or finds it expired. `false` starts a new session on every load. |
+| `ExpiryBehavior` | `RequireSignIn` | An expired session stays expired until the user signs in again. `AllowContinue` lets `ExtendSession()` start a new one after an idle expiry; the absolute limit is not moved. |
+| `Scope` | `Tab` | Each tab has its own session. `Browser` shares one across every tab and window of the application; use it when the sign-in is shared the same way. |
+
+At least one limit is required. A warning is at least 20 seconds and shorter than its timeout;
+a timeout is at most 365 days.
+`AddSessionMonitoring` watches the page for input itself. Showing, resuming, or focusing a tab
+is not activity; it checks the session against the clock.
+
+The session manager reports; it does not act. What the user sees in the warning period and what
+happens at expiry — a prompt, a sign-out — is for the application, or a component it places, to
+do in response to `StatusChanged` and `SessionExpired`. A prompt that must be answered calls
+`BeginWarningPrompt()` while it shows, so that input over it does not answer an idle warning.
+
+The session's status is read from the clock, not counted down by timers, so a tab the browser
+suspends cannot outlive its deadline: it expires the moment anything runs again. A component
+that starts after the session manager reads `Status`, since an event already raised does not
+reach it.
 
 ### 🗄️ Browser Storage
 

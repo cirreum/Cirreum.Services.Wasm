@@ -3,58 +3,43 @@
 using Microsoft.Extensions.Logging;
 
 /// <summary>
-/// Source-generated logging extensions for SessionManager.
+/// Source-generated logging extensions for the session manager and its record store.
 /// </summary>
 internal static partial class SessionManagerLogging {
+
 	[LoggerMessage(
 		EventId = 2001,
 		Level = LogLevel.Trace,
-		Message = "User state cleared. Stopping session management.")]
-	public static partial void LogUserStateCleared(this ILogger logger);
+		Message = "No signed-in user. Session monitoring stopped.")]
+	public static partial void LogUserSignedOut(this ILogger logger);
 
 	[LoggerMessage(
 		EventId = 2002,
 		Level = LogLevel.Trace,
-		Message = "User '{UserName}' is authenticated. Starting session management.")]
-	public static partial void LogUserAuthenticated(this ILogger logger, string userName);
+		Message = "Session started for '{UserName}'.")]
+	public static partial void LogSessionStarted(this ILogger logger, string userName);
 
 	[LoggerMessage(
 		EventId = 2003,
 		Level = LogLevel.Trace,
-		Message = "User '{UserName}' is no longer authenticated. Stopping session management.")]
-	public static partial void LogUserNoLongerAuthenticated(this ILogger logger, string userName);
+		Message = "Session resumed for '{UserName}' from its stored record.")]
+	public static partial void LogSessionResumed(this ILogger logger, string userName);
 
 	[LoggerMessage(
 		EventId = 2004,
 		Level = LogLevel.Trace,
-		Message = "All session stages completed for '{UserName}'. Session expired.")]
-	public static partial void LogAllStagesCompleted(this ILogger logger, string? userName);
+		Message = "Session continued after expiry for '{UserName}'.")]
+	public static partial void LogSessionContinued(this ILogger logger, string userName);
 
 	[LoggerMessage(
 		EventId = 2005,
 		Level = LogLevel.Trace,
-		Message = "Advanced to stage '{StageName}' for user '{UserName}' (duration: {Duration})")]
-	public static partial void LogAdvancedToStage(
-		this ILogger logger,
-		string stageName,
-		string? userName,
-		TimeSpan duration);
-
-	[LoggerMessage(
-		EventId = 2006,
-		Level = LogLevel.Trace,
-		Message = "Session extended due to activity for '{UserName}'")]
-	public static partial void LogSessionExtended(this ILogger logger, string userName);
-
-	[LoggerMessage(
-		EventId = 2007,
-		Level = LogLevel.Trace,
-		Message = "Debounce timer fired but user is no longer authenticated. Stopping session management.")]
-	public static partial void LogDebounceTimerNoAuth(this ILogger logger);
+		Message = "Session status is {Status} for '{UserName}'.")]
+	public static partial void LogSessionStatusChanged(this ILogger logger, SessionStatus status, string? userName);
 
 	[LoggerMessage(
 		EventId = 2008,
-		Level = LogLevel.Trace,
+		Level = LogLevel.Information,
 		Message = "Session expired for '{UserName}'")]
 	public static partial void LogSessionExpired(this ILogger logger, string userName);
 
@@ -73,6 +58,25 @@ internal static partial class SessionManagerLogging {
 	[LoggerMessage(
 		EventId = 2011,
 		Level = LogLevel.Error,
-		Message = "Exception thrown by SessionStageChanged event subscriber for stage '{StageName}'")]
-	public static partial void LogStageChangedError(this ILogger logger, Exception ex, string stageName);
+		Message = "Exception thrown by StatusChanged event subscriber for status {Status}")]
+	public static partial void LogStatusChangedError(this ILogger logger, Exception ex, SessionStatus status);
+
+	[LoggerMessage(
+		EventId = 2012,
+		Level = LogLevel.Warning,
+		Message = "The session record could not be read from or written to browser storage. The session continues on what it holds in memory.")]
+	public static partial void LogSessionStoreError(this ILogger logger, Exception ex);
+
+	[LoggerMessage(
+		EventId = 2013,
+		Level = LogLevel.Error,
+		Message = "A session operation failed.")]
+	public static partial void LogSessionTaskError(this ILogger logger, Exception ex);
+
+	[LoggerMessage(
+		EventId = 2014,
+		Level = LogLevel.Warning,
+		Message = "The session activity script could not be loaded or called. User input in the page is not extending the session.")]
+	public static partial void LogSessionActivitySourceError(this ILogger logger, Exception ex);
+
 }

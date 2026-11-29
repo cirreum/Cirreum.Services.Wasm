@@ -7,6 +7,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-29
+
+### Breaking
+
+- **Session stages are removed.** `SessionStage`, `SessionOptions.Stages`,
+  `ISessionManager.SessionStageChanged`, `ISessionManager.CurrentStage`, and the stage metadata
+  helpers (`GetDomThrottleMultiplier`, `GetWarningThreshold`, `GetBackgroundTaskInterval`, and their
+  `With…` counterparts) are gone. A session now has a `Status` — `Inactive`, `Active`, `Warning`, or
+  `Expired` — raised through `StatusChanged`.
+- **Session limits are configured as two objects.** `SessionOptions.Idle` (`IdleLimitOptions`)
+  and `SessionOptions.Absolute` (`AbsoluteLimitOptions`) each carry a `Timeout` and a `Warning`,
+  both `TimeSpan`. `SessionOptions.TimeoutMinutes` is replaced by `Idle.Timeout`, and
+  `TrackUserActivity`, `TrackApiCalls`, and `RequireExplicitKeepAlive` move under `Idle`, the only
+  limit they affect. `Idle` defaults to a 30-minute timeout with a 3-minute warning; `Absolute`
+  defaults to `null`. Either may be `null`, not both.
+- **A configuration section holding a setting that moved is rejected.**
+  `AddSessionMonitoring(IConfigurationSection)` throws when the section has `TimeoutMinutes`,
+  `TrackUserActivity`, `TrackApiCalls`, or `RequireExplicitKeepAlive`, naming the key that
+  replaces it. Binding would otherwise ignore the old key and run on the default.
+- **`ISessionManager` has five new required members:** `Status`, `Limit`, `RecordActivity()`,
+  `BeginWarningPrompt()`, and `EndSession()`. An implementation of the interface must add them.
+- **`ISessionManager.SessionExpired` is `Action<SessionLimit>`.** It passes the limit that was
+  reached. It was `Action`.
+- **Activity and keep-alive are separate calls.** `RecordActivity()` reports ordinary activity; it
+  honours `Idle.TrackUserActivity` and `Idle.RequireExplicitKeepAlive`. `ExtendSession()` is the
+  user's explicit request and always counts on a live session. Code that called `ExtendSession()`
+  to report ordinary activity should call `RecordActivity()`.
+- **Session monitoring observes the page itself.** `AddSessionMonitoring` now registers what
+  loads the activity script and listens to it, so keyboard, pointer, and scroll input extend the
+  session whenever `Idle.TrackUserActivity` is `true` — its default — with nothing else to add.
+  Previously the script did nothing until another component loaded and drove it. An application
+  that enabled session monitoring without such a component, and so extended sessions on HTTP
+  calls only, sets `Idle.TrackUserActivity = false` to keep that behaviour.
+- **The activity script is no longer an API.** `sessionActivityMonitor.js` exported an
+  `ActivityMonitor` object (`init`, `start`, `stop`, `updateThrottling`,
+  `updateThrottlingMultiplier`, `getCurrentThrottling`, `destroy`) for a caller to drive. The
+  package now drives it, and those exports are removed.
+- **An expired session stays expired by default.** `ExtendSession()` after expiry started a new
+  session without a new sign-in. With the default `ExpiryBehavior = RequireSignIn` it does
+  nothing, and a new session starts when the user signs in again. Set
+  `ExpiryBehavior = AllowContinue` for the previous behaviour. Continuing answers an idle expiry
+  only: the absolute limit stays measured from the sign-in, and a session that has reached it
+  stays expired until the user signs in again.
+- **A reload resumes the session by default.** A page load started a new session with a full
+  window. With the default `ResumeAfterReload = true` the session is stored in the browser, so a
+  reload continues it or finds it expired. Set `ResumeAfterReload = false` for the previous
+  behaviour.
+- **`SessionOptions.SessionTimeoutMessage` is removed.** What the user is told — before expiry,
+  after it, and for which limit — belongs to whatever shows it.
+
+### Added
+
+- **An absolute limit** — `SessionOptions.Absolute` ends a session a set time after sign-in
+  regardless of activity, alone or alongside the idle limit.
+- **A warning period for each limit** — `Idle.Warning` and `Absolute.Warning`. Each limit warns
+  inside its own period, so an idle warning can be short and an absolute one long enough to save
+  work in. A warning is at least `SessionOptions.MinimumWarning` (20 seconds) and shorter than its
+  timeout. A timeout is at most `SessionOptions.MaximumTimeout` (365 days); a session without a
+  limit sets that limit to `null`.
+- **`ISessionManager.Limit`** — `Idle` or `Absolute`: in `Warning`, the limit being warned of;
+  when `Expired`, `Absolute` once the absolute limit has been reached and `Idle` until then;
+  otherwise the one that falls first. A warning for
+  the absolute limit cannot be answered by extending the session, and this is how a prompt knows
+  not to offer it. `TimeRemaining` is the time until that limit.
+- **`ISessionManager.BeginWarningPrompt()`** — declares that a prompt is asking the user to
+  answer a warning. Until the returned object is disposed, input and HTTP calls do not extend a
+  session that is in its idle warning; only `ExtendSession()` does. Without it, moving the
+  pointer over a prompt answers the warning and closes it. Outside an idle warning, activity
+  extends the session as usual.
+- **`SessionOptions.Scope`** — `Tab` (default) gives each tab its own session; `Browser` shares one
+  across every tab and window of the application, so activity in one keeps the others alive and
+  expiry in one expires them all. Use `Browser` when the sign-in is shared the same way.
+- **`SessionOptions.ResumeAfterReload`** and **`SessionOptions.ExpiryBehavior`**, as described
+  above.
+- **`ISessionManager.EndSession()`** — ends the session and removes its stored record. Call it
+  before sending a user to sign in again without signing out.
+
+### Changed
+
+- **The idle timeout is measured from the last activity.** Activity was only counted during the
+  final stage of the window — the last 10% by default — so a session ended one timeout after it
+  last restarted, and a user who stopped at minute 26 of 30 was signed out four minutes later.
+  Activity now counts whenever it happens, and the session ends `Idle.Timeout` after the last of
+  it.
+- **Input is reported at one fixed rate** — at most once every five seconds — instead of a rate
+  that changed with the stage. Input is `keydown`, `pointerdown`, `pointermove`, `wheel`, and
+  scrolling inside any container. No input listeners are attached when there is no idle limit,
+  when `Idle.TrackUserActivity` is `false`, or when `Idle.RequireExplicitKeepAlive` is `true`.
+- **Returning to the tab checks the session and is not activity.** When the page is shown,
+  resumed, or focused again, the session is read against the clock at once, under every
+  configuration. It does not extend the session or dismiss the warning; only input, an HTTP call,
+  or `ExtendSession()` does.
+
+### Security
+
+- **The idle timeout holds in a suspended tab.** The session moved through its stages on timers,
+  and a browser stops running timers in a backgrounded or frozen tab. A session could sit past its
+  deadline for hours; when the tab woke, the overdue timer started the warning stage with a full
+  new window, and any activity extended the session. A session's status is now read from the
+  clock — who signed in, when, and when they were last active — and the single remaining timer
+  only prompts the next reading. A session past its deadline expires the moment anything runs
+  again, and activity that arrives after the deadline does not extend it.
+- **The idle timeout holds across a reload.** A reload, or the browser restoring a tab it had
+  discarded to save memory, started a new session with a full window. See `ResumeAfterReload`.
+- **A clock found more than a minute behind a recorded time expires the session.**
+
+### Updated
+
+- Updated NuGet packages (.NET 10.0.15 servicing wave).
+
+### Migration
+
+See [MIGRATION-v2.md](MIGRATION-v2.md).
+
 ## [1.1.11] - 2026-10-26
 
 ### Updated

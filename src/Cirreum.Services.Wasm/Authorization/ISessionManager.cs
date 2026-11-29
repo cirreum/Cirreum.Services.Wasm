@@ -1,114 +1,111 @@
-﻿namespace Cirreum.Authorization;
+namespace Cirreum.Authorization;
 
 /// <summary>
-/// Provides functionality for managing user session lifecycle and timeout monitoring.
+/// Monitors the signed-in user's session for idle and absolute timeout.
 /// </summary>
+/// <remarks>
+/// A session starts when a user signs in. It lasts for the <see cref="SessionOptions.Idle"/>
+/// timeout after the last activity and for no longer than the <see cref="SessionOptions.Absolute"/>
+/// timeout after sign-in, whichever of the two limits are set.
+/// </remarks>
 public interface ISessionManager {
 
 	/// <summary>
-	/// Gets the unique identifier for the current session.
+	/// Gets the unique identifier of this session manager instance.
 	/// </summary>
 	string SessionId { get; }
 
 	/// <summary>
-	/// Occurs when the session timeout period has elapsed.
+	/// Gets where the session is in its lifetime.
 	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// This event is triggered when the configured session timeout duration has elapsed.
-	/// Event handlers should decide how to respond to session expiration, such as:
-	/// <list type="bullet">
-	/// <item><description>Showing a "Continue Working?" dialog</description></item>
-	/// <item><description>Providing a grace period with countdown</description></item>
-	/// <item><description>Immediately logging out the user</description></item>
-	/// <item><description>Redirecting to login pages</description></item>
-	/// </list>
-	/// </para>
-	/// <para>
-	/// The application can call <see cref="ExtendSession"/> to restart the session timer
-	/// for another timeout period, or handle logout/cleanup as appropriate.
-	/// </para>
-	/// </remarks>
-	event Action? SessionExpired;
+	SessionStatus Status { get; }
 
 	/// <summary>
-	/// Occurs when a session begins.
-	/// </summary>
-	/// <remarks>
-	/// Subscribe to this event to perform actions when a user session starts. The event is triggered
-	/// at the beginning of a session and can be used to initialize resources or perform setup tasks.
-	/// </remarks>
-	event Action? SessionStarted;
-
-	/// <summary>
-	/// Occurs when the session transitions to a different monitoring stage.
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// This event is triggered whenever the session moves from one configured stage to another.
-	/// Subscribers can use this to adjust their behavior based on the current session stage.
-	/// </para>
-	/// <para>
-	/// Common use cases include:
-	/// <list type="bullet">
-	/// <item><description>Adjusting DOM activity monitoring throttling (relaxed vs tight)</description></item>
-	/// <item><description>Displaying different UI indicators (safe zone vs warning zone)</description></item>
-	/// <item><description>Modifying background task frequencies</description></item>
-	/// <item><description>Implementing progressive session warning systems</description></item>
-	/// </list>
-	/// </para>
-	/// <para>
-	/// Stage metadata can be accessed via <see cref="SessionStage.Metadata"/> to configure
-	/// external components dynamically based on the current stage requirements.
-	/// </para>
-	/// </remarks>
-	event Action<SessionStage>? SessionStageChanged;
-
-	/// <summary>
-	/// Gets the current session stage configuration, if any.
+	/// Gets the limit the session is under.
 	/// </summary>
 	/// <value>
-	/// The <see cref="SessionStage"/> for the current stage, or <see langword="null"/> 
-	/// if no session is active or no stages are configured.
+	/// When <see cref="Status"/> is <see cref="SessionStatus.Warning"/>, the limit being warned
+	/// of; when <see cref="SessionStatus.Expired"/>, <see cref="SessionLimit.Absolute"/> once the
+	/// absolute limit has been reached and <see cref="SessionLimit.Idle"/> until then; otherwise,
+	/// the limit that falls first.
 	/// </value>
 	/// <remarks>
-	/// This property provides access to the current stage's configuration, including its name,
-	/// activity monitoring settings, debounce timing, and metadata. External components can
-	/// use this information to adapt their behavior to the current session phase.
+	/// <see cref="ExtendSession"/> moves the deadline of <see cref="SessionLimit.Idle"/> only.
+	/// The value can change without <see cref="Status"/> changing: extending a session warned of
+	/// its idle limit can leave it warned of its absolute one.
 	/// </remarks>
-	SessionStage? CurrentStage { get; }
+	SessionLimit Limit { get; }
 
 	/// <summary>
-	/// Gets the amount of time remaining for the current session.
+	/// Gets the time until <see cref="Limit"/> is reached.
 	/// </summary>
 	/// <value>
-	/// A <see cref="TimeSpan"/> representing the time until the next session expiration event, 
-	/// or <see cref="TimeSpan.Zero"/> if no session monitoring is active.
+	/// The time remaining, or <see cref="TimeSpan.Zero"/> when <see cref="Status"/> is
+	/// <see cref="SessionStatus.Inactive"/> or <see cref="SessionStatus.Expired"/>.
 	/// </value>
-	/// <remarks>
-	/// This value represents the total time remaining until session expiration, not the time
-	/// remaining in the current stage. The calculation is based on the session start time
-	/// and the configured timeout duration.
-	/// </remarks>
 	TimeSpan TimeRemaining { get; }
 
 	/// <summary>
-	/// Extends the current session, resetting its expiration timer.
+	/// Occurs when a session starts or is resumed.
+	/// </summary>
+	event Action? SessionStarted;
+
+	/// <summary>
+	/// Occurs when the session expires.
 	/// </summary>
 	/// <remarks>
-	/// <para>
-	/// This method is typically used to keep a session active by extending its duration.
-	/// The behavior depends on the session configuration:
-	/// </para>
-	/// <list type="bullet">
-	/// <item><description><strong>Explicit mode</strong>: Always restarts the entire session from the beginning</description></item>
-	/// <item><description><strong>Auto-extend mode</strong>: Only extends if called during a monitoring stage</description></item>
-	/// </list>
-	/// <para>
-	/// When a session is extended, it restarts from the first configured stage and all
-	/// stage timers are reset. Ensure that the session is valid before calling this method.
-	/// </para>
+	/// A subscriber added after the session expired is not called. Read <see cref="Status"/> to
+	/// learn the current state.
+	/// </remarks>
+	event Action<SessionLimit>? SessionExpired;
+
+	/// <summary>
+	/// Occurs when <see cref="Status"/> changes.
+	/// </summary>
+	event Action<SessionStatus>? StatusChanged;
+
+	/// <summary>
+	/// Records user activity.
+	/// </summary>
+	/// <remarks>
+	/// Extends a live session unless <see cref="IdleLimitOptions.TrackUserActivity"/> is
+	/// <see langword="false"/> or <see cref="IdleLimitOptions.RequireExplicitKeepAlive"/> is
+	/// <see langword="true"/>, or a prompt declared with <see cref="BeginWarningPrompt"/> is asking
+	/// the user to answer an idle warning. A session past its deadline expires and is not extended.
+	/// </remarks>
+	void RecordActivity();
+
+	/// <summary>
+	/// Declares that a prompt is asking the user to answer a warning.
+	/// </summary>
+	/// <returns>An object that ends the declaration when disposed.</returns>
+	/// <remarks>
+	/// While a prompt is declared, user interaction and HTTP calls do not extend a session that
+	/// is in <see cref="SessionStatus.Warning"/> for <see cref="SessionLimit.Idle"/>; only
+	/// <see cref="ExtendSession"/> does. Outside that warning they extend the session as usual.
+	/// </remarks>
+	IDisposable BeginWarningPrompt();
+
+	/// <summary>
+	/// Extends the session at the user's request.
+	/// </summary>
+	/// <remarks>
+	/// Extends a live session. A session past its deadline expires and is not extended. An
+	/// expired session starts again only when <see cref="SessionOptions.ExpiryBehavior"/> is
+	/// <see cref="SessionExpiryBehavior.AllowContinue"/> and <see cref="Limit"/> is
+	/// <see cref="SessionLimit.Idle"/>; the absolute limit stays measured from the sign-in.
 	/// </remarks>
 	void ExtendSession();
+
+	/// <summary>
+	/// Ends the session and removes its stored record.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="Status"/> becomes <see cref="SessionStatus.Inactive"/>, and a new session starts
+	/// the next time a signed-in user is published, whether by a sign-in or by a refresh of the
+	/// current user. Call this immediately before sending a user to sign in again without
+	/// signing out.
+	/// </remarks>
+	void EndSession();
 
 }
