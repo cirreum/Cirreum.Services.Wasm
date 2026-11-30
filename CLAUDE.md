@@ -176,6 +176,11 @@ The facts are kept in an `ISessionRecordStore` so a reload resumes the session. 
   belongs to; check it after every await and drop the continuation if it moved.
 - **`ISessionManager` is registered by implementation type** so Startup finds it as
   `IAutoInitialize`. Do not turn that registration into a factory.
+- **The session manager exists in every application, monitoring or not.** It implements
+  `IAutoInitialize`, so the startup scan registers it whether or not `AddSessionMonitoring` was
+  called. Anything its constructor takes must be registered by `AddCoreServices`, not only by
+  `AddSessionMonitoring`. 2.0.0 shipped without that and no application without monitoring could
+  start; `SessionManagerWithoutMonitoringTests` covers it.
 
 ---
 

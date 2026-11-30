@@ -78,6 +78,12 @@ public static partial class HostingExtensions {
 
 		services.TryAddSingleton(new SessionOptions());
 
+		// The startup scan registers the session manager in every application, monitoring or
+		// not, so what it is constructed with is registered here. AddSessionMonitoring
+		// replaces the record store with the one its options describe.
+		services.TryAddScoped<ISessionRecordStore, InMemorySessionRecordStore>();
+		services.TryAddScoped<ISessionActivitySource, BrowserSessionActivitySource>();
+
 		return services;
 
 	}

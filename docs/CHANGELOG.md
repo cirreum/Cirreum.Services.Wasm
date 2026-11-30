@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-30
+
+### Fixed
+
+- **An application that does not call `AddSessionMonitoring` failed to start on 2.0.0.** The
+  startup scan registers the session manager in every application, and in 2.0.0 the manager
+  gained two dependencies that only `AddSessionMonitoring` registered, so the container could
+  not construct it (`Unable to resolve service for type 'ISessionRecordStore'`). Both are now
+  registered with the core services, and `AddSessionMonitoring` replaces the record store with
+  the one its options describe. An application that calls `AddSessionMonitoring` was not
+  affected. A workaround of `AddSessionMonitoring(o => o.Enabled = false)` can be removed.
+
 ## [2.0.0] - 2026-11-29
 
 ### Breaking
