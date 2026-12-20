@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A user's presence was missing for up to a whole refresh interval after signing in.** Monitoring starts before the
+  sign-in is known, so the first update was skipped and the next came an interval later, one minute by default. The
+  monitor now updates the presence as soon as a user signs in.
+- **The minimum refresh interval is enforced as documented.** The monitor accepted any interval from 6 milliseconds. An
+  interval of 5 seconds or less now falls back to the default of one minute, with a warning.
+- Removed a retry delay that never ran. A failed update reports the presence as unknown, and is tried again at the next
+  interval, as before.
+
 ## [2.0.2] - 2026-12-14
 
 ### Updated

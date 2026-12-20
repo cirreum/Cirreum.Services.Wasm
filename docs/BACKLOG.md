@@ -44,3 +44,21 @@ it last knew. That is correct — no decision is made on stale data — but not 
 Making it immediate means listening for the browser's `storage` event (or a broadcast channel)
 in the activity script and reporting it through `ISessionActivitySource` as a third signal,
 handled as returning to the tab is: read the record, then evaluate.
+
+### Start presence monitoring without a startup task in every application
+
+**SemVer:** Minor
+**Trigger:** The Infrastructure layer of the .NET 11 move.
+**Noted:** 2026-12-19
+
+`DefaultUserPresenceMonitor` is background work with its own loop, and nothing in the framework starts it. LapCast, CORR
+Event Management and the demo each carry the same `StartPresenceMonitoring` startup task. Without it the presence never
+updates, and nothing says why. Let the framework start the monitor when a presence service is configured. An interval of
+`0` already means disabled, and starting twice is harmless, so the applications can delete their task when they like.
+
+Two ways:
+
+- A hosted service, which .NET 11 supports in the browser. It is the right concept, but `AddHostedService` registers a
+  singleton, and the monitor, `IUserPresenceState` and `IUserState` are scoped. A scope of its own would update a presence
+  state that no component sees. Find out first whether a hosted service can reach the scope of the application.
+- A startup task in this package that starts the monitor. It runs in the scope of the application, and works on .NET 10.
