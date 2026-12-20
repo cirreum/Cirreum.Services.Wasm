@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-19
+
 ### Fixed
 
 - **A user's presence was missing for up to a whole refresh interval after signing in.** Monitoring starts before the
